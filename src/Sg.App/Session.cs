@@ -63,6 +63,12 @@ public sealed class AppSettings
         Save();
     }
 
+    /// <summary>
+    /// Push to SVN sends each branch commit as SVN revisions of its own instead of one squashed commit.
+    /// The message dialog's switch sets it, and the next push opens the way the last one went.
+    /// </summary>
+    public bool PushEachCommit { get; set; }
+
     /// <summary>Toasts for new server commits and for long operations that finish in the background.</summary>
     public bool Notify { get; set; } = true;
     /// <summary>Closing the overview hides it into the tray. The app keeps running and keeps checking.</summary>

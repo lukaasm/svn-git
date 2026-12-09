@@ -914,52 +914,64 @@ public enum PushFix
 /// while the user held the blocker in their head.
 /// </summary>
 /// <summary>
-/// One working copy the push commits to, as the message flyout lists it. Every one commits under the
-/// shared message until its switch is turned, and then under a text of its own, seeded from the shared
-/// one at the moment the switch turns.
+/// One entry of the push message dialog's list, the list on the left of its one box. A top entry is a
+/// message SVN gets: the one for every repository in a single push, or one revision's in a push of each
+/// commit. A repository under it commits under that text until its switch is turned, and then under a
+/// text of its own, seeded from the one above at the moment the switch turns.
 /// </summary>
-public sealed class PushRepoRow : INotifyPropertyChanged
+public sealed class PushTarget : INotifyPropertyChanged
 {
     public event PropertyChangedEventHandler? PropertyChanged;
 
     bool _custom;
     string _message = "";
 
-    public string Wc { get; set; } = "";
-    public int Files { get; set; }
-    public int RepoColor { get; set; }
+    /// <summary>The entry this one inherits its text from. Null for a top entry.</summary>
+    public PushTarget? Parent { get; init; }
+    /// <summary>A top entry's repositories, the root first.</summary>
+    public List<PushTarget> Children { get; } = new();
+    /// <summary>A repository entry's working copy, relative to the checkout. "" is the root.</summary>
+    public string Wc { get; init; } = "";
+    /// <summary>A commit entry's place on the branch, 0 for the oldest, and its sha as the dialog read it. -1 for the entry of every repository.</summary>
+    public int Index { get; init; } = -1;
+    public string Sha { get; init; } = "";
+    /// <summary>A commit entry's first line, or a repository's file count.</summary>
+    public string Detail { get; init; } = "";
+    public int RepoColor { get; init; }
     /// <summary>The server refuses a shorter message. From the root's config.</summary>
     public int Minimum { get; set; }
-    /// <summary>The shared message, read when the switch turns on, so the own text starts from it.</summary>
-    internal Func<string>? Shared { get; set; }
-    /// <summary>The page's button follows every row.</summary>
+    /// <summary>The page's button follows every entry.</summary>
     public event Action? Changed;
 
+    public bool IsRepo => Parent != null;
     public string Repo => Wc.Length == 0 ? "root" : Wc;
-    public string OwnMessageName => "Own message for " + Repo;
-    public string MessageName => "Commit message for " + Repo;
-    public string FilesText => Files == 1 ? "1 file" : $"{Files} files";
-    public Brush? RepoBrush => Res("RepoBrush" + (RepoColor & 7));
-    public Brush? RepoBackground => Res("RepoBackground" + (RepoColor & 7));
 
+    /// <summary>What the list shows first: the repository, the commit's number, or "All repositories".</summary>
+    public string Title => IsRepo ? Repo : Index < 0 ? "All repositories" : $"Commit {Index + 1}";
+
+    /// <summary>The line over the box while this entry is picked.</summary>
+    public string Header => IsRepo
+        ? (_custom ? "Own message for " + Repo : $"{Repo} uses the message of {(Parent!.Index < 0 ? "all repositories" : "commit " + (Parent.Index + 1))}")
+        : Index < 0 ? "Commit message for every repository" : $"Message for commit {Index + 1}";
+
+    public string AccessibleName => IsRepo ? $"{Repo}{(_custom ? ", own message" : "")}" : Index < 0 ? "All repositories" : $"Commit {Index + 1}, {Detail}";
+
+    /// <summary>A repository entry's own text is on. A top entry is always its own text.</summary>
     public bool Custom
     {
         get => _custom;
         set
         {
-            if (_custom == value) return;
+            if (_custom == value || !IsRepo) return;
             _custom = value;
-            if (value && _message.Trim().Length == 0) Message = Shared?.Invoke() ?? "";
-            Raise(nameof(Custom));
-            Raise(nameof(CustomVisibility));
-            Raise(nameof(CountText));
-            Raise(nameof(CountBrush));
-            Changed?.Invoke();
+            if (value && _message.Trim().Length == 0) Message = Parent!.Message;
+            Repaint();
+            // Whether the entry above needs a text of its own depends on how many of these still use it.
+            Parent!.Repaint();
         }
     }
 
-    public Visibility CustomVisibility => _custom ? Visibility.Visible : Visibility.Collapsed;
-
+    /// <summary>The text this entry keeps: a top entry's message, or a repository's own one, kept while its switch is off.</summary>
     public string Message
     {
         get => _message;
@@ -968,25 +980,55 @@ public sealed class PushRepoRow : INotifyPropertyChanged
             value = value.ReplaceLineEndings("\n");
             if (_message == value) return;
             _message = value;
-            Raise(nameof(Message));
-            Raise(nameof(CountText));
-            Raise(nameof(CountBrush));
-            Changed?.Invoke();
+            Repaint();
+            foreach (var c in Children) c.Repaint();
         }
     }
 
-    int Length => Push.CleanMessage(_message).Length;
+    /// <summary>What this entry commits under: its own text, or the one above while its switch is off.</summary>
+    public string Effective => IsRepo && !_custom ? Parent!.Message : _message;
 
-    /// <summary>The message this working copy commits under is long enough, or it uses the shared one.</summary>
-    public bool Ok => !_custom || Length >= Minimum;
+    /// <summary>The box may change it: a top entry, or a repository with its own text.</summary>
+    public bool Editable => !IsRepo || _custom;
 
-    public string CountText => !_custom ? "" : Length >= Minimum ? $"{Length} characters" : $"{Length} of {Minimum} characters";
-    public Brush? CountBrush => Res(Ok ? "TextFillColorTertiaryBrush" : "SystemFillColorCautionBrush");
+    int Length => Push.CleanMessage(Effective).Length;
+
+    /// <summary>
+    /// Long enough for the server. A top entry whose every repository has its own text commits under none
+    /// of its own, so it is not asked for one.
+    /// </summary>
+    public bool Ok => IsRepo ? !_custom || Length >= Minimum
+        : Length >= Minimum || Children.Count > 0 && Children.All(c => c._custom);
+
+    public Thickness Indent => IsRepo ? new Thickness(22, 0, 0, 0) : new Thickness(0);
+    public Visibility RepoVisibility => IsRepo ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility TitleVisibility => IsRepo ? Visibility.Collapsed : Visibility.Visible;
+
+    /// <summary>A commit entry's number, in the small badge at the start of its one line. Empty otherwise.</summary>
+    public string Number => !IsRepo && Index >= 0 ? (Index + 1).ToString() : "";
+    public Visibility NumberVisibility => Number.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>The rest of a top entry's one line: the commit's first line, or "All repositories".</summary>
+    public string Line => Index < 0 ? "All repositories" : Detail;
+
+    /// <summary>The whole of what one line had to cut, on hover.</summary>
+    public string Tip => IsRepo ? (Detail.Length > 0 ? $"{Repo}, {Detail}" : Repo) : Index < 0 ? "The message every repository commits under" : $"Commit {Index + 1}: {Detail}";
+    public Visibility OwnVisibility => IsRepo && _custom ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ShortVisibility => Ok ? Visibility.Collapsed : Visibility.Visible;
+    public string ShortTip => $"Shorter than the {Minimum} characters the server takes. Push stays off until it is longer.";
+    public Brush? RepoBrush => Res("RepoBrush" + (RepoColor & 7));
+    public Brush? RepoBackground => Res("RepoBackground" + (RepoColor & 7));
 
     static Brush? Res(string key) =>
         Application.Current.Resources.TryGetValue(key, out var value) && value is Brush brush ? brush : null;
 
-    void Raise(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    void Repaint()
+    {
+        foreach (var name in new[] { nameof(Custom), nameof(Message), nameof(Effective), nameof(Editable), nameof(Ok), nameof(Header),
+                     nameof(AccessibleName), nameof(OwnVisibility), nameof(ShortVisibility) })
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        Changed?.Invoke();
+    }
 }
 
 public sealed class CheckRow

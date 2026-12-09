@@ -101,9 +101,24 @@ public sealed class PushPreview
 
 /// <summary>
 /// One contiguous run of branch commits and the message it goes to SVN under. Through is the commit
-/// that ends the run; the batches are applied oldest first, because SVN history is a line.
+/// that ends the run; the batches are applied oldest first, because SVN history is a line. MessageFor
+/// gives a working copy a message of its own in this batch alone, keyed like Push.Run's messageFor.
 /// </summary>
-public sealed record PushBatch(string Through, string Message);
+public sealed record PushBatch(string Through, string Message, IReadOnlyDictionary<string, string>? MessageFor = null);
+
+/// <summary>
+/// One branch commit sent as SVN revisions of its own, in a push that sends each commit separately.
+/// Index counts up from the snapshot, 0 for the oldest. Sha is the commit as the window saw it: the
+/// push's rebase renames it, so it is found again by Index and checked by author, date and message.
+/// MessageFor gives a working copy of this commit a message of its own.
+/// </summary>
+public sealed record PushEach(int Index, string Sha, string Message, IReadOnlyDictionary<string, string>? MessageFor = null);
+
+/// <summary>
+/// One branch commit as a push of each commit separately offers it: its own message, and the working
+/// copies its change lands in, the root first. Index counts up from the snapshot, 0 for the oldest.
+/// </summary>
+public sealed record PushCommit(int Index, string Sha, string Subject, string Message, IReadOnlyList<string> Wcs);
 
 /// <summary>What a push does once it has the change in the checkout.</summary>
 public enum PushFinish
@@ -190,8 +205,9 @@ public sealed class PushResult
 public static class Push
 {
     public static PushResult Run(SgRoot root, string worktree, string? message, bool interactive, Func<string, string?>? editMessage = null,
-        IReadOnlyDictionary<string, string>? messageFor = null, PushScope scope = default, PushFinish finish = PushFinish.Commit) =>
-        Run(root, worktree, null, message, interactive, editMessage, messageFor, scope, finish);
+        IReadOnlyDictionary<string, string>? messageFor = null, PushScope scope = default, PushFinish finish = PushFinish.Commit,
+        IReadOnlyList<PushEach>? each = null) =>
+        Run(root, worktree, null, message, interactive, editMessage, messageFor, scope, finish, each);
 
     /// <summary>
     /// Sends the branch to SVN. With no batches that is one SVN commit per working copy for the whole
@@ -200,10 +216,13 @@ public static class Push
     /// leaves the rest on the branch, which is how a partial push is asked for on purpose.
     /// messageFor gives a working copy a message of its own, keyed by its path relative to the
     /// checkout with "" for the root; every other working copy commits under the batch message.
+    /// each sends every commit it names as revisions of its own, oldest first: one batch per commit,
+    /// found again after the rebase by its place on the branch. It names the oldest commits in order,
+    /// and a scope or batches beside it are refused.
     /// </summary>
     public static PushResult Run(SgRoot root, string worktree, IReadOnlyList<PushBatch>? batches, string? message,
         bool interactive, Func<string, string?>? editMessage = null, IReadOnlyDictionary<string, string>? messageFor = null,
-        PushScope scope = default, PushFinish finish = PushFinish.Commit)
+        PushScope scope = default, PushFinish finish = PushFinish.Commit, IReadOnlyList<PushEach>? each = null)
     {
         var git = root.Git;
         var log = root.Log;
@@ -226,13 +245,28 @@ public static class Push
                 + "\nCommit them on the branch first, or discard them, then push again.");
         // A message of a working copy's own is checked here, before anything is written: a refusal
         // after the sync and the rebase would come with the checkout already moved.
-        var own = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (wc, text) in messageFor ?? new Dictionary<string, string>())
+        var own = OwnMessages(root, messageFor, "");
+        foreach (var b in batches ?? []) if (b.MessageFor != null) OwnMessages(root, b.MessageFor, "");
+        // Each commit on its own is named before the rebase, by place and by what a rebase keeps, and
+        // every message it carries is checked now for the same reason as the ones above.
+        List<CommitIdentity>? eachWho = null;
+        if (each is { Count: > 0 })
         {
-            var clean = CleanMessage(text);
-            if (clean.Length < root.Config.MinMessageLength)
-                throw new SgException($"message for {(wc.Length == 0 ? "root" : wc)} too short: {clean.Length} chars, the minimum is {root.Config.MinMessageLength}");
-            own[PathUtil.Rel(wc)] = clean;
+            if (batches is { Count: > 0 } || scope.Partial)
+                throw new SgException("a push of each commit separately names its commits itself: give no batches and no scope beside it");
+            var mine = OwnCommits(git, worktree, snapRef);
+            eachWho = [];
+            for (var i = 0; i < each.Count; i++)
+            {
+                var e = each[i];
+                if (e.Index != i || i >= mine.Count)
+                    throw new SgException("a push of each commit separately names the oldest commits of the branch in order. Review the push again.");
+                if (git.ResolveCommit(worktree, e.Sha) is not { } sha || !sha.Equals(mine[i], StringComparison.OrdinalIgnoreCase))
+                    throw new SgException($"the branch changed since the push was reviewed: commit {i + 1} is no longer {Short(e.Sha)}. Nothing was sent. Review the push again.");
+                CheckMessage(root, CleanMessage(e.Message), i + 1, each.Count);
+                if (e.MessageFor != null) OwnMessages(root, e.MessageFor, $"commit {i + 1}: ");
+                eachWho.Add(git.IdentityOf(sha));
+            }
         }
         // A commit picked to go on its own is named before the rebase, and found again after it by what
         // a rebase keeps, since the rebase gives it a new sha.
@@ -254,6 +288,19 @@ public static class Push
                                   + " or 'sg resolve' to pick a version per file, then push again.\n" + rb.Output);
         var tip = git.HeadSha(worktree);
         var snapSha = git.RefSha(snapRef) ?? throw new SgException("no snapshot for " + co.Name);
+        // Each commit again after the rebase renamed it: the same place on the branch, and the same
+        // author, date and message there. A rebase that dropped a commit, because the server already had
+        // its change, moves every place above it, so that is refused rather than sent under the wrong text.
+        if (each is { Count: > 0 } && eachWho != null)
+        {
+            var now = OwnCommits(git, worktree, snapRef);
+            var moved = Enumerable.Range(0, each.Count).Where(i => i >= now.Count
+                || git.IdentityOf(now[i]) is var who && !(SameAuthor(who.Author, eachWho[i].Author) && who.Body.TrimEnd() == eachWho[i].Body.TrimEnd())).ToList();
+            if (moved.Count > 0)
+                throw new SgException($"the rebase onto the new snapshot changed the branch's commits from commit {moved[0] + 1} on: the server already had part of them. "
+                                      + "The checkout is synced and nothing was sent. Review the push again.");
+            batches = each.Select(e => new PushBatch(now[e.Index], e.Message, e.MessageFor)).ToList();
+        }
         var whole = git.DiffNameStatus(worktree, snapRef, tip);
         if (whole.Count == 0) throw new SgException("nothing to push: the branch equals " + snapRef);
 
@@ -347,13 +394,14 @@ public static class Push
                     }
                     log.Info($"some of {label} went with {through}, which is the same server folder");
                 }
+                var ownHere = b.MessageFor ?? own;
                 log.Info((g.Entries.Count == 0 ? $"committing the new pin(s) in {label}" : $"committing {g.Entries.Count} change(s) in {label}")
-                         + $" ({g.ReposRoot})" + (own.ContainsKey(g.Wc) ? ", under its own message" : ""));
+                         + $" ({g.ReposRoot})" + (ownHere.ContainsKey(g.Wc) ? ", under its own message" : ""));
                 try
                 {
                     Operations.Receipt(root, server + " publication started", "", ["Branch: " + branch, "Working copy: " + g.Wc, "Outcome unknown until a revision receipt follows. Do not retry based solely on this record."], required: true);
                     vcs.WriteInto(root, co, g, b.Through);
-                    var made = vcs.CommitWritten(root, co, g, own.TryGetValue(g.Wc, out var mine) ? mine : b.Message);
+                    var made = vcs.CommitWritten(root, co, g, ownHere.TryGetValue(g.Wc, out var mine) ? mine : b.Message);
                     g.Revision = made.Revision;
                     g.Commit = made.Commit;
                     g.State = "committed";
@@ -682,10 +730,53 @@ public static class Push
                 throw new SgException($"batch {i + 1}: {batches[i].Through} does not come after the batch before it");
             var msg = CleanMessage(batches[i].Message);
             CheckMessage(root, msg, i + 1, batches.Count);
-            plan.Add(new PushBatch(through, msg));
+            plan.Add(new PushBatch(through, msg, batches[i].MessageFor is { } mf ? OwnMessages(root, mf, $"batch {i + 1}: ") : null));
             previous = through;
         }
         return plan;
+    }
+
+    /// <summary>
+    /// Messages of working copies' own, cleaned as they are committed and keyed by the working copy's path
+    /// as the push groups it. One under the server's minimum is refused, named with where.
+    /// </summary>
+    static Dictionary<string, string> OwnMessages(SgRoot root, IReadOnlyDictionary<string, string>? messageFor, string where)
+    {
+        var own = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (wc, text) in messageFor ?? new Dictionary<string, string>())
+        {
+            var clean = CleanMessage(text);
+            if (clean.Length < root.Config.MinMessageLength)
+                throw new SgException($"{where}message for {(wc.Length == 0 ? "root" : wc)} too short: {clean.Length} chars, the minimum is {root.Config.MinMessageLength}");
+            own[PathUtil.Rel(wc)] = clean;
+        }
+        return own;
+    }
+
+    /// <summary>
+    /// The commits a push of each commit separately would send, oldest first: the oldest ones the scope
+    /// takes, each with its own message and the working copies its change lands in. A window reads this
+    /// when it offers that kind of push, so the preview it refreshes on every pick stays as cheap as it was.
+    /// </summary>
+    public static List<PushCommit> EachCommit(SgRoot root, string worktree, PushScope scope = default)
+    {
+        if (scope.Picked != null) throw new SgException("a commit going on its own is one revision already");
+        var git = root.Git;
+        using var reading = git.Reading();
+        worktree = git.Toplevel(worktree);
+        var co = Ops.BaseCheckout(root, git.CurrentBranch(worktree));
+        var snap = git.RefSha(root.SnapshotRef(co)) ?? throw new SgException("no snapshot for " + co.Name);
+        var own = OwnCommits(git, worktree, snap);
+        var wcs = WorkingCopies(SnapshotMeta.Parse(git.Body(snap)).Externals.Keys);
+        return Fan.Map(Enumerable.Range(0, Sending(scope, own.Count)).ToList(), i =>
+        {
+            var sha = own[i];
+            var touched = git.ShowNameStatus(sha)
+                .SelectMany(e => e.OldPath != null ? new[] { e.Path, e.OldPath } : [e.Path])
+                .Select(p => InnermostWc(wcs, p)).Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(w => w.Length == 0 ? 0 : 1).ThenBy(w => w, StringComparer.OrdinalIgnoreCase).ToList();
+            return new PushCommit(i, sha, git.Subject(sha), CleanMessage(git.Body(sha)), touched);
+        }).ToList();
     }
 
     static void CheckMessage(SgRoot root, string msg, int index, int count)

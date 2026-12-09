@@ -18,7 +18,31 @@ public sealed partial class PushPage : SgPage
     bool _canPush;
     bool _reading, _hidden;
     PushPreview? _preview;
-    List<PushRepoRow> _repos = new();
+
+    /// <summary>
+    /// The message of a single push: every repository's, and under it the repositories, each with the switch
+    /// that gives it a text of its own. It is the dialog's first entry while the push goes as one commit.
+    /// </summary>
+    readonly PushTarget _all = new();
+    List<PushTarget> _repos => _all.Children;
+
+    /// <summary>
+    /// A push of each commit separately: one entry per commit going, oldest first, each with the repositories
+    /// its change lands in. Read when that kind of push is first offered, and dropped by every new preview.
+    /// </summary>
+    List<PushTarget> _commits = new();
+    int _commitsRead;
+    bool _commitsFailed;
+
+    /// <summary>The entry of the dialog's list the box is editing.</summary>
+    PushTarget? _picked;
+
+    /// <summary>Set while the page writes into the dialog, so its own writes do not read as typing.</summary>
+    bool _filling;
+
+    /// <summary>What was typed for each commit, by sha, kept across a refresh or a trip to another page until those commits go.</summary>
+    sealed record EachDraft(string Sha, string Message, RepoDraft[] Repos);
+    readonly Dictionary<string, EachDraft> _eachDrafts = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>The last push went through. The empty branch it left behind is the success, not a warning.</summary>
     bool _justPushed;
 
@@ -43,7 +67,7 @@ public sealed partial class PushPage : SgPage
     SentDrafts _sent = new();
     int _draftRevision;
     sealed record ViewState(PushScope Scope, string? Through, string CommitQuery, ListFilter.ViewState Files,
-        ReviewLayout.ViewState Layout, string Message, string LastDefault, RepoDraft[] Repos, SentDrafts Sent, int Revision);
+        ReviewLayout.ViewState Layout, string Message, string LastDefault, RepoDraft[] Repos, SentDrafts Sent, int Revision, EachDraft[] Each);
     ViewState? _returning;
 
     /// <summary>
@@ -96,18 +120,28 @@ public sealed partial class PushPage : SgPage
         // it was, so reading the menu never starts a new preview.
         RowMenu.Attach(Commits, source => RowUnder(source) is { } row ? CommitMenu(row) : null);
         Message.Minimum = Session.Root?.Config.MinMessageLength ?? 10;
-        // The shared text is needed while any working copy still uses it, and each own text has the same rule.
-        Message.Needed = () => _repos.Count == 0 || _repos.Any(r => !r.Custom);
-        Message.ExtraOk = () => _repos.All(r => r.Ok);
+        // Every entry of the list answers for itself, the box's own text included: the box only ever holds
+        // the entry picked, so the dialog's own rule about it is the entry's rule.
+        Message.Needed = () => false;
+        Message.ExtraOk = () => (!EachMode || _commits.Count > 0) && Tops().All(t => t.Ok && t.Children.All(c => c.Ok));
+        Message.TextEdited += BoxEdited;
+        _all.Changed += SyncPushButton;
         Message.Confirm = () =>
         {
-            var where = string.Join(", ", _repos.Select(r => r.Repo + (r.Custom ? " (own message)" : "")));
             var p = _preview;
             var part = p is { Picked.Length: > 0 }
                 ? $" It sends {Short(p.Picked)} on its own and leaves the other {p.Commits.Count - 1} commit(s) on the branch."
                 : p is { Partial: true }
                 ? $" It sends the oldest {p.Sending} of {p.Commits.Count} commits and leaves {p.Commits.Count - p.Sending} on the branch."
                 : "";
+            if (EachMode)
+            {
+                var made = _commits.Sum(c => Math.Max(1, c.Children.Count));
+                return _co?.IsGit == true
+                    ? $"This makes {_commits.Count} commits on {ServerWords.Target(_co)}, one per branch commit, and pushes them. Everyone can see them.{part} Continue?"
+                    : $"This sends the {_commits.Count} commits one by one, oldest first: {made} SVN commit(s) that everyone can see.{part} Continue?";
+            }
+            var where = string.Join(", ", _repos.Select(r => r.Repo + (r.Custom ? " (own message)" : "")));
             if (_co?.IsGit == true)
                 return $"This makes one commit on {ServerWords.Target(_co)} and pushes it. Everyone can see it.{part} Continue?";
             return $"This makes {p?.Groups.Count ?? 0} SVN commit(s) that everyone can see: {where}.{part} Continue?";
@@ -141,7 +175,8 @@ public sealed partial class PushPage : SgPage
     {
         RememberRepoDrafts();
         var files = (_returning?.Files ?? _filter.CaptureView()) with { Query = Filter.Text };
-        return new ViewState(_scope, _through, CommitFilterBox.Text, files, _layout.Capture(), Message.Text, _lastDefault, _repoDrafts.Values.ToArray(), _sent, _draftRevision);
+        return new ViewState(_scope, _through, CommitFilterBox.Text, files, _layout.Capture(), _all.Message, _lastDefault, _repoDrafts.Values.ToArray(), _sent, _draftRevision,
+            _eachDrafts.Values.ToArray());
     }
     internal override void RestoreViewState(object? state)
     {
@@ -153,9 +188,11 @@ public sealed partial class PushPage : SgPage
         Filter.Text = view.Files.Query;
         _layout.Restore(view.Layout);
         _lastDefault = view.LastDefault;
-        Message.Text = view.Message;
+        _all.Message = view.Message;
         _repoDrafts.Clear();
         foreach (var draft in view.Repos) _repoDrafts[draft.Wc] = draft;
+        _eachDrafts.Clear();
+        foreach (var draft in view.Each) _eachDrafts[draft.Sha] = draft;
         _sent = view.Sent;
         _draftRevision = view.Revision;
         ClearPublishedDrafts();
@@ -165,11 +202,13 @@ public sealed partial class PushPage : SgPage
     {
         ClearPublishedDrafts();
         foreach (var row in _repos) _repoDrafts[row.Wc] = new(row.Wc, row.Custom, row.Message);
+        foreach (var c in _commits)
+            _eachDrafts[c.Sha] = new(c.Sha, c.Message, c.Children.Select(r => new RepoDraft(r.Wc, r.Custom, r.Message)).ToArray());
     }
 
     void ClearPublishedDrafts()
     {
-        if (_sent.Shared > _draftRevision) { Message.Text = ""; _lastDefault = ""; }
+        if (_sent.Shared > _draftRevision) { _all.Message = ""; _lastDefault = ""; }
         foreach (var (wc, revision) in _sent.Repos)
         {
             if (revision <= _draftRevision) continue;
@@ -345,29 +384,25 @@ public sealed partial class PushPage : SgPage
         }
         ClearPublishedDrafts();
         // The message follows the commits being sent, until a hand has been in the box.
-        if (Message.Text.Trim().Length == 0 || Message.Text.Trim() == _lastDefault.Trim())
+        if (_all.Message.Trim().Length == 0 || _all.Message.Trim() == _lastDefault.Trim())
         {
-            Message.Text = p.DefaultMessage;
+            _all.Message = p.DefaultMessage;
             _lastDefault = p.DefaultMessage;
         }
         // Drafts belong to working-copy paths, including ones temporarily absent from the range.
         // Keep values rather than row controls, so navigation can release the old page.
         RememberRepoDrafts();
         var minimum = root.Config.MinMessageLength;
-        _repos = p.Groups.Select((g, i) =>
-        {
-            var row = new PushRepoRow { Wc = g.Wc, Files = g.Entries.Count, RepoColor = i, Minimum = minimum, Shared = () => Message.Text };
-            if (_repoDrafts.TryGetValue(g.Wc, out var draft))
-            {
-                // Turning the switch on seeds from the shared text. Restore after it so a deliberately
-                // empty own message stays empty and cannot silently pass validation on return.
-                row.Custom = draft.Custom;
-                row.Message = draft.Message;
-            }
-            row.Changed += SyncPushButton;
-            return row;
-        }).ToList();
-        Repos.ItemsSource = _repos;
+        _all.Minimum = minimum;
+        foreach (var old in _repos) old.Changed -= SyncPushButton;
+        _repos.Clear();
+        foreach (var (g, i) in p.Groups.Select((g, i) => (g, i)))
+            _repos.Add(RepoTarget(_all, g.Wc, g.Entries.Count == 1 ? "1 file" : $"{g.Entries.Count} files", i, minimum,
+                p.Groups.Count > 1 ? _repoDrafts.GetValueOrDefault(g.Wc) : null));
+        // A new preview may send other commits, or the same ones under new shas: the list of each commit
+        // is read again when it is next wanted, from what was typed for each sha.
+        DropCommits();
+        ShowTargets();
         ShowChecks(p);
         if (_rangeMissing)
         {
@@ -552,9 +587,180 @@ public sealed partial class PushPage : SgPage
         ApplyItem.IsEnabled = _canPush;
         ActionHint.SetHelp(ApplyItem, _canPush ? $"Write the selected changes into the checkout without committing to {(_co != null ? ServerWords.Target(_co) : "SVN")}." : help);
         Message.Ready = _canPush;
-        RepoSummary.Text = $"{_repos.Count} {(_co?.IsGit == true ? "" : "SVN ")}commit(s): " + string.Join(", ", _repos.Select(r => r.Repo));
-        var custom = _repos.Count(r => r.Custom);
-        RepoOptionsLabel.Text = custom == 0 ? "Advanced: separate messages" : $"Advanced: {custom} separate message(s)";
+        var svn = _co?.IsGit == true ? "" : "SVN ";
+        RepoSummary.Text = !EachMode
+            ? $"{_repos.Count} {svn}commit(s): " + string.Join(", ", _repos.Select(r => r.Repo + (r.Custom ? " (own message)" : "")))
+            : _commitsFailed ? "The commits could not be read. Close this and refresh the page."
+            : _commits.Count == 0 ? "Reading the commits…"
+            : $"{_commits.Count} commits, one by one, oldest first: {_commits.Sum(c => Math.Max(1, c.Children.Count))} {svn}commit(s) in all";
+        var offered = EachOffered;
+        PushMode.Visibility = offered ? Visibility.Visible : Visibility.Collapsed;
+        if (offered) EachCommitMode.Text = $"Each commit ({_preview!.Sending})";
+        Message.Sync();
+    }
+
+    // ---- the message dialog's list ----
+
+    /// <summary>
+    /// Each commit separately can be asked for: more than one commit is going, and they are the oldest ones
+    /// of the branch. A commit going on its own is one SVN commit set already.
+    /// </summary>
+    bool EachOffered => _preview is { Picked.Length: 0, Sending: > 1 } && !_rangeMissing;
+
+    /// <summary>The push goes as each commit separately: the user's last choice, where it can be had.</summary>
+    bool EachMode => EachOffered && Session.Settings.PushEachCommit;
+
+    /// <summary>The entries SVN gets a message from: every repository's, or each commit's.</summary>
+    List<PushTarget> Tops() => EachMode ? _commits : [_all];
+
+    /// <summary>A repository under an entry, with the switch and the text it had last time, if it had them.</summary>
+    PushTarget RepoTarget(PushTarget parent, string wc, string detail, int color, int minimum, RepoDraft? draft)
+    {
+        var row = new PushTarget { Parent = parent, Wc = wc, Detail = detail, RepoColor = color, Minimum = minimum };
+        if (draft != null)
+        {
+            // Turning the switch on seeds from the text above. Restore after it so a deliberately empty own
+            // message stays empty and cannot silently pass validation on return.
+            row.Custom = draft.Custom;
+            row.Message = draft.Message;
+        }
+        row.Changed += SyncPushButton;
+        return row;
+    }
+
+    void DropCommits()
+    {
+        RememberRepoDrafts();
+        foreach (var c in _commits)
+        {
+            c.Changed -= SyncPushButton;
+            foreach (var r in c.Children) r.Changed -= SyncPushButton;
+        }
+        _commits = new();
+        _commitsFailed = false;
+        ++_commitsRead;
+    }
+
+    /// <summary>
+    /// The commits a push of each one would send, each with its own message, or the text typed for it before,
+    /// and the repositories its change lands in. Read once per preview, the first time that push is wanted.
+    /// </summary>
+    async Task ReadCommitsAsync()
+    {
+        if (!EachMode || _commits.Count > 0 || _preview == null) return;
+        var read = ++_commitsRead;
+        var scope = _scope;
+        var root = Session.Require();
+        _commitsFailed = false;
+        SyncPushButton();
+        var list = await Runner.Quiet(Pane, () => Push.EachCommit(root, _worktree, scope));
+        if (read != _commitsRead || _preview == null) return;
+        if (list == null) { _commitsFailed = true; SyncPushButton(); return; }
+        var minimum = root.Config.MinMessageLength;
+        var colors = _preview.Groups.Select(g => g.Wc).ToList();
+        _commits = list.Select(c =>
+        {
+            var draft = _eachDrafts.GetValueOrDefault(c.Sha);
+            var top = new PushTarget { Index = c.Index, Sha = c.Sha, Detail = c.Subject, Minimum = minimum };
+            top.Message = draft?.Message ?? c.Message;
+            foreach (var wc in c.Wcs)
+            {
+                var color = colors.FindIndex(x => x.Equals(wc, StringComparison.OrdinalIgnoreCase));
+                // A commit in one repository has no row for it, so no own message hidden from sight either.
+                top.Children.Add(RepoTarget(top, wc, "", color < 0 ? top.Children.Count : color, minimum,
+                    c.Wcs.Count > 1 ? draft?.Repos.FirstOrDefault(r => r.Wc.Equals(wc, StringComparison.OrdinalIgnoreCase)) : null));
+            }
+            top.Changed += SyncPushButton;
+            return top;
+        }).ToList();
+        ShowTargets();
+    }
+
+    /// <summary>The list on the box's left, from the entries of the push as it now goes, and the box on the entry picked.</summary>
+    void ShowTargets()
+    {
+        // A repository row only where there is a choice to make: with one repository under an entry, the
+        // entry's message is that repository's, and a row for it was a second line saying the same.
+        var rows = Tops().SelectMany(t => new[] { t }.Concat(t.Children.Count > 1 ? t.Children : [])).ToList();
+        var keep = _picked != null && rows.Contains(_picked) ? _picked : rows.FirstOrDefault();
+        _binding = true;
+        Targets.ItemsSource = rows;
+        Targets.SelectedItem = keep;
+        _binding = false;
+        Pick(keep);
+        SyncPushButton();
+    }
+
+    /// <summary>The box edits this entry: its own text, or the text it inherits, which the box shows and does not change.</summary>
+    void Pick(PushTarget? target)
+    {
+        _picked = target;
+        _filling = true;
+        try
+        {
+            OwnSwitch.Visibility = target is { IsRepo: true } ? Visibility.Visible : Visibility.Collapsed;
+            if (target == null)
+            {
+                Message.ReadOnly = true;
+                Message.Text = "";
+                return;
+            }
+            OwnSwitch.IsOn = target.Custom;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(OwnSwitch, "Own message for " + target.Repo);
+            Message.Header = target.Header;
+            Message.ReadOnly = !target.Editable;
+            Message.Text = target.Effective;
+        }
+        finally { _filling = false; }
+        Message.Sync();
+    }
+
+    /// <summary>
+    /// The box changed: typing goes into the entry picked. A text put into a box that only shows what a
+    /// repository inherits, by Recent for one, is put back, so the box never shows what will not be sent.
+    /// </summary>
+    void BoxEdited()
+    {
+        if (_filling || _picked == null) return;
+        if (_picked.Editable) { _picked.Message = Message.Text; return; }
+        if (Message.Text == _picked.Effective) return;
+        _filling = true;
+        try { Message.Text = _picked.Effective; }
+        finally { _filling = false; }
+    }
+
+    void Targets_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_binding || Targets.SelectedItem is not PushTarget t || ReferenceEquals(t, _picked)) return;
+        Pick(t);
+    }
+
+    void OwnSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_filling || _picked is not { IsRepo: true } row) return;
+        row.Custom = OwnSwitch.IsOn;
+        Pick(row);
+    }
+
+    async void PushMode_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (_filling) return;
+        var each = sender.SelectedItem == EachCommitMode;
+        if (Session.Settings.PushEachCommit != each)
+        {
+            Session.Settings.PushEachCommit = each;
+            Session.Settings.Save();
+        }
+        ShowTargets();
+        await ReadCommitsAsync();
+    }
+
+    /// <summary>The mode switch shows the mode the push will go in, without that write counting as a pick.</summary>
+    void ShowMode()
+    {
+        _filling = true;
+        try { (Session.Settings.PushEachCommit ? EachCommitMode : OneCommitMode).IsSelected = true; }
+        finally { _filling = false; }
     }
 
     /// <summary>
@@ -837,16 +1043,25 @@ public sealed partial class PushPage : SgPage
         if (!_canPush || !PushButton.IsEnabled) return;
         var gen = _generation;
         var scope = _scope;
-        RepoMessageOptions.IsExpanded = _repos.Any(r => r.Custom);
+        ShowMode();
+        ShowTargets();
+        _ = ReadCommitsAsync();
         if (!await Message.AskAsync()) return;
         if (!_canPush || !PushButton.IsEnabled || gen != _generation) return;
         var root = Session.Require();
-        var msg = Message.Clean;
+        var each = EachMode
+            ? _commits.Select(c => new PushEach(c.Index, c.Sha, c.Message,
+                c.Children.Where(r => r.Custom).ToDictionary(r => r.Wc, r => r.Message, StringComparer.OrdinalIgnoreCase))).ToList()
+            : null;
+        if (each is { Count: 0 }) return;
+        var msg = Push.CleanMessage(_all.Message);
         var own = _repos.Where(r => r.Custom).ToDictionary(r => r.Wc, r => r.Message, StringComparer.OrdinalIgnoreCase);
         await Busy.During(PushButton, async () =>
         {
             ResultBar.IsOpen = false;
-            var r = await Runner.Run(Pane, "push", () => Push.Run(root, _worktree, msg, interactive: true, messageFor: own, scope: scope));
+            var r = await Runner.Run(Pane, "push", () => each != null
+                ? Push.Run(root, _worktree, message: null, interactive: true, each: each)
+                : Push.Run(root, _worktree, msg, interactive: true, messageFor: own, scope: scope));
             if (r == null)
             {
                 ResultBar.ActionButton = null;
@@ -879,7 +1094,14 @@ public sealed partial class PushPage : SgPage
             // LoadAsync can fill it from the commits that are left. Both commit pages already do this.
             ++_sent.Revision;
             foreach (var group in r.Groups.Where(g => g.State == "committed")) _sent.Repos[group.Wc] = _sent.Revision;
-            if (r.AllCommitted || onPurpose) { MessageDialog.Remember(msg); _sent.Shared = _sent.Revision; }
+            if (r.AllCommitted || onPurpose)
+            {
+                // A push of each commit sent the commits' own texts, so the shared box keeps its draft and
+                // the recent list is not filled with every one of them.
+                if (each == null) { MessageDialog.Remember(msg); _sent.Shared = _sent.Revision; }
+                _eachDrafts.Clear();
+                _commits = new();
+            }
             ClearPublishedDrafts();
             if (!WindowHelper.IsForeground(this))
                 Notifications.Show(r.AllCommitted || onPurpose ? "Push done" : "Push stopped half way", ResultBar.Message,

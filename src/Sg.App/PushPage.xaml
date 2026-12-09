@@ -183,42 +183,72 @@
             </StackPanel>
         </Grid>
 
-        <!-- The message, asked for in a dialog over the middle of the window. Under it, where the push goes:
-             one SVN commit per working copy, each under the message above until its switch is turned, then
-             under a text of its own. Cancel keeps all of it for the next time. -->
+        <!-- The message, asked for in a dialog over the middle of the window. On top, how the commits go:
+             squashed into one SVN commit per working copy, or each commit as SVN commits of its own. On the
+             left, what each message is for; on the right, the one box that edits the entry picked there, at
+             one height that scrolls inside however long the message runs. A repository under an entry uses
+             that entry's text until its switch is turned. Cancel keeps all of it for the next time. -->
         <local:MessageDialog x:Name="Message" Title="Push to SVN" PrimaryButtonText="Push to SVN"
                              Header="Commit message for SVN" CountTip="The server refuses a shorter message. The minimum is in Settings.">
-            <local:MessageDialog.Extra>
-                <StackPanel Spacing="6">
-                    <TextBlock x:Name="RepoSummary" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,6,0,0" />
-                    <Expander x:Name="RepoMessageOptions" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.Name="Advanced commit messages">
-                        <Expander.Header>
-                            <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE713;" FontSize="16" /><TextBlock x:Name="RepoOptionsLabel" Text="Advanced: separate messages" /></StackPanel>
-                        </Expander.Header>
-                    <ItemsControl x:Name="Repos">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="local:PushRepoRow">
-                                <StackPanel Spacing="4" Margin="0,2">
-                                    <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="10">
-                                        <Border CornerRadius="4" Padding="6,1" Background="{x:Bind RepoBackground}" VerticalAlignment="Center">
-                                            <TextBlock Text="{x:Bind Repo}" Foreground="{x:Bind RepoBrush}" Style="{StaticResource RowText}" FontWeight="SemiBold" />
-                                        </Border>
-                                        <TextBlock Grid.Column="1" Text="{x:Bind FilesText}" Style="{StaticResource RowTextDim}" />
-                                        <TextBlock Grid.Column="2" Text="{x:Bind CountText, Mode=OneWay}" Foreground="{x:Bind CountBrush, Mode=OneWay}"
-                                                   Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" HorizontalAlignment="Right" />
-                                        <ToggleSwitch Grid.Column="3" IsOn="{x:Bind Custom, Mode=TwoWay}" OnContent="Own message" OffContent="Own message" MinWidth="0" FontSize="12"
-                                                      AutomationProperties.Name="{x:Bind OwnMessageName}"
-                                                      ToolTipService.ToolTip="Commit this working copy under a message of its own instead of the one above. It starts as a copy of it." />
-                                    </Grid>
-                                    <TextBox Text="{Binding Message, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Visibility="{x:Bind CustomVisibility, Mode=OneWay}"
-                                             AutomationProperties.Name="{x:Bind MessageName}"
-                                             MinHeight="70" AcceptsReturn="True" TextWrapping="Wrap" FontSize="12" ScrollViewer.VerticalScrollBarVisibility="Auto" />
-                                </StackPanel>
+            <local:MessageDialog.Top>
+                <SelectorBar x:Name="PushMode" AutomationProperties.Name="How the commits go to SVN" SelectionChanged="PushMode_SelectionChanged" Margin="-4,0,0,4">
+                    <SelectorBarItem x:Name="OneCommitMode" Text="One SVN commit" IsSelected="True"
+                                     ToolTipService.ToolTip="Squash every commit going into one SVN commit per working copy, under one message.">
+                        <SelectorBarItem.Icon><FontIcon Glyph="&#xE8C8;" /></SelectorBarItem.Icon>
+                    </SelectorBarItem>
+                    <SelectorBarItem x:Name="EachCommitMode" Text="Each commit"
+                                     ToolTipService.ToolTip="Send the commits one by one, oldest first: each becomes SVN commits of its own, under its own message.">
+                        <SelectorBarItem.Icon><FontIcon Glyph="&#xE8FD;" /></SelectorBarItem.Icon>
+                    </SelectorBarItem>
+                </SelectorBar>
+            </local:MessageDialog.Top>
+            <local:MessageDialog.Side>
+                <!-- One line per entry, whatever is in it: a commit is its number and its first line, a
+                     repository its badge and its file count, each cut with an ellipsis and whole on hover.
+                     The pen and the warning keep their own columns at the right, so a long name never
+                     pushes them onto a second row or out of the list. -->
+                <Border Width="300" MaxHeight="420" Style="{StaticResource Card}" Padding="2">
+                    <ListView x:Name="Targets" SelectionMode="Single" SelectionChanged="Targets_SelectionChanged"
+                              AutomationProperties.Name="What each message is for">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                                <Setter Property="MinHeight" Value="30" />
+                                <Setter Property="Padding" Value="10,0,8,0" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="local:PushTarget">
+                                <Grid Margin="{x:Bind Indent}" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6"
+                                      AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind Tip}">
+                                    <Border CornerRadius="4" Padding="5,0" MinWidth="20" VerticalAlignment="Center" Visibility="{x:Bind NumberVisibility}"
+                                            Background="{ThemeResource ControlAltFillColorTertiaryBrush}">
+                                        <TextBlock Text="{x:Bind Number}" Style="{StaticResource RowText}" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                    </Border>
+                                    <Border CornerRadius="4" Padding="6,1" MaxWidth="170" VerticalAlignment="Center" Visibility="{x:Bind RepoVisibility}"
+                                            Background="{x:Bind RepoBackground}">
+                                        <TextBlock Text="{x:Bind Repo}" Foreground="{x:Bind RepoBrush}" Style="{StaticResource RowText}" FontWeight="SemiBold"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </Border>
+                                    <TextBlock Grid.Column="1" Text="{x:Bind Line}" Style="{StaticResource RowText}" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Visibility="{x:Bind TitleVisibility}" />
+                                    <TextBlock Grid.Column="1" Text="{x:Bind Detail}" Style="{StaticResource RowTextDim}" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Visibility="{x:Bind RepoVisibility}" />
+                                    <FontIcon Grid.Column="2" Glyph="&#xE70F;" FontSize="12" VerticalAlignment="Center" Visibility="{x:Bind OwnVisibility, Mode=OneWay}"
+                                              ToolTipService.ToolTip="Commits under a message of its own." />
+                                    <FontIcon Grid.Column="3" Glyph="&#xE7BA;" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                              Visibility="{x:Bind ShortVisibility, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind ShortTip}" />
+                                </Grid>
                             </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                    </Expander>
-                </StackPanel>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Border>
+            </local:MessageDialog.Side>
+            <local:MessageDialog.Above>
+                <ToggleSwitch x:Name="OwnSwitch" OnContent="Own message" OffContent="Own message" Visibility="Collapsed" Toggled="OwnSwitch_Toggled"
+                              ToolTipService.ToolTip="Commit this working copy under a message of its own instead of the one above it in the list. It starts as a copy of it." />
+            </local:MessageDialog.Above>
+            <local:MessageDialog.Extra>
+                <TextBlock x:Name="RepoSummary" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,6,0,0" />
             </local:MessageDialog.Extra>
         </local:MessageDialog>
 

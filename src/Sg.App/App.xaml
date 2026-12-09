@@ -24,6 +24,14 @@
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
 
+            <!-- Body size in the secondary ink, on one line: the feature name beside a worktree's branch. A
+                 style setter, not a brush taken in code, so a Windows theme switch repaints it. -->
+            <Style x:Key="SecondaryLine" TargetType="TextBlock" BasedOn="{StaticResource BodyTextBlockStyle}">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="TextWrapping" Value="NoWrap" />
+                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            </Style>
+
             <!-- A button with no box around it: the icons on the pane header, the arrow beside a title,
                  the Log button in every title bar. -->
             <Style x:Key="QuietButton" TargetType="Button">

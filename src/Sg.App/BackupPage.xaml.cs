@@ -306,7 +306,8 @@ public sealed partial class BackupPage : SgPage
         _matchingWorktrees = _worktrees.Where(w => (BackupFilter.SelectedIndex switch
             { 1 => w.NeedsAttention, 2 => w.Remote == null, 3 => w.Path == null, _ => true })
             && (query.Length == 0 || w.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || w.Checkout?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)).ToList();
+                || w.Checkout?.Contains(query, StringComparison.OrdinalIgnoreCase) == true
+                || w.Feature?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)).ToList();
         var branchNames = _worktrees.Where(w => w.Remote != null).Select(w => w.Name).ToHashSet(StringComparer.Ordinal);
         var others = matches.Where(e => e.Reference.Kind != "branch" && !(e.Reference.Kind == "wip" && branchNames.Contains(e.Name))).ToList();
         BranchesHeader.Text = "Worktrees";

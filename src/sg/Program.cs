@@ -38,6 +38,7 @@ static class Cli
                 "branch" => Branch(a, log),
                 "transfer" => Transfer(a, log),
                 "rename" => Rename(a, log),
+                "feature" => FeatureCmd(a, log),
                 "rebase" => Rebase(a, log),
                 "branch-update" or "activity" or "review" or "storage" or "handoff" => Workflow(a, log),
                 "resolve" => ResolveCmd(a, log),
@@ -160,6 +161,8 @@ static class Cli
                  --yes --version <preview-token>     apply that preview; conflicts and changed files are refused
             sg rename <worktree> <new-name>          preview renaming a worktree folder and branch together
                  --yes --version <preview-token>     apply the reviewed rename; keeps edits, shelves and comments
+            sg feature [<branch> [<text>...]]         name the feature a worktree is for; sg-ui shows it beside the branch.
+                                                      No text takes the name off; no branch lists the names
             sg activity [resume|dismiss|recover <id>] durable operations and separate recovery branches
             sg activity attention | handoff          what needs attention, or instructions to paste into an AI agent
             sg review [status|run|ready]              version-bound checks and readiness; configure reviewChecks in .sg/sg.json
@@ -471,6 +474,25 @@ static class Cli
         if (!a.Has("--yes")) { Json(plan); return 0; }
         if (a.Get("--version") != plan.Token) throw new SgException("Preview first, then pass its token using --yes --version.");
         Json(WorktreeRename.Apply(root, plan));
+        return 0;
+    }
+
+    /// <summary>The feature a worktree is for: set it, take it off, or list every one.</summary>
+    static int FeatureCmd(Args a, ILog log)
+    {
+        var root = FindRoot(a, log);
+        if (a.Pos.Count == 0)
+        {
+            var all = WorktreeFeature.All(root);
+            if (a.Has("--json")) { Json(all); return 0; }
+            foreach (var (branch, feature) in all.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
+                Console.WriteLine($"{branch,-20} {feature}");
+            return 0;
+        }
+        var name = a.Pos[0];
+        var kept = WorktreeFeature.Set(root, name, string.Join(' ', a.Pos.Skip(1)));
+        if (a.Has("--json")) Json(new { Branch = name, Feature = kept });
+        else Console.WriteLine(kept == null ? $"{name} has no feature name" : $"{name} / {kept}");
         return 0;
     }
 
@@ -990,6 +1012,7 @@ static class Cli
                               + (c.Shelves > 0 ? $"  {c.Shelves} shelf/shelves" : ""));
         foreach (var w in s.Worktrees)
             Console.WriteLine($"  branch   {w.Branch,-20} base svn/{w.Base,-12} +{w.Ahead}"
+                              + (w.Feature != null ? $" \"{w.Feature}\"" : "")
                               + (w.NeedsRebase ? " needs-rebase" : "")
                               + (w.Dirty ? $" dirty({w.DirtyFiles})" : "")
                               + (w.Pending ? " NOT-PUSHED-YET" : "")

@@ -226,6 +226,7 @@ public sealed partial class CheckoutPage : SgPage
                 BackupFailed = w.BackupFailed,
                 BackupRemote = w.BackupRemote,
                 BackupExcluded = w.BackupExcluded,
+                Feature = w.Feature ?? "",
             })
             // By name, and by nothing else. Sorting by what each worktree wants put the loudest first,
             // which reads well in a screenshot and badly in use: committing, rebasing or syncing changes
@@ -761,6 +762,23 @@ public sealed partial class CheckoutPage : SgPage
                 (card, result) => card.Show(ChipSeverity.Success, "\uE8AC", "Renamed to " + result.Name, result.NewPath));
             await _owner.RefreshAsync();
         });
+    }
+
+    /// <summary>
+    /// Names the feature the worktree is for, or takes the name off. One git config write and a refresh:
+    /// nothing in the worktree changes, so no report card, only the name on the card.
+    /// </summary>
+    async void Feature_Click(object sender, RoutedEventArgs e)
+    {
+        if (WorktreeOf(sender) is not { } row) return;
+        var root = Session.Require();
+        var text = await Dialogs.FeatureName(this, row.Branch, row.Feature);
+        if (text == null || WorktreeFeature.Clean(text) == (row.Feature.Length > 0 ? row.Feature : null)) return;
+        // Null is a failure the strip already says; the empty string is a name taken off.
+        var kept = await Runner.Run(Pane, "feature name " + row.Branch, () => WorktreeFeature.Set(root, row.Branch, text) ?? "");
+        if (kept == null) return;
+        Pane.Append(kept.Length == 0 ? $"{row.Branch} has no feature name now." : $"{row.Branch} / {kept}");
+        await _owner.RefreshAsync();
     }
 
     async Task RemoveAsync(WorktreeRow row, object sender)

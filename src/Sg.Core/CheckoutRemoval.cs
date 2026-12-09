@@ -84,6 +84,7 @@ public static class CheckoutRemoval
             {
                 git.ConfigUnset($"branch.{branch}.sgBase");
                 git.ConfigUnset($"branch.{branch}.sgShared");
+                git.ConfigUnset($"branch.{branch}.{WorktreeFeature.Key}");
             }
 
         // Before the config entry goes: the store's linked worktree of an SVN checkout is told apart

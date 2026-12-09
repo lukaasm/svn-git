@@ -19,7 +19,7 @@ public sealed partial class BackupPage
                 + status.Help + (worktree.LastConfirmed is { } when ? $"\nConfirmed here {when.LocalDateTime:g}." : "");
             var header = new WorktreeTitle
             {
-                Text = worktree.Name, Path = worktree.Path ?? "", BadgeText = status.Text, BadgeTip = help,
+                Text = worktree.Name, Path = worktree.Path ?? "", Feature = worktree.Feature ?? "", BadgeText = status.Text, BadgeTip = help,
                 BadgeSeverity = worktree.Excluded ? ChipSeverity.Neutral : status.Severity,
                 // A copy with no folder here has the cloud where the folder is, which says it already.
                 BadgeVisibility = worktree.Path == null ? Visibility.Collapsed : Visibility.Visible,
@@ -35,7 +35,7 @@ public sealed partial class BackupPage
                 HorizontalAlignment = HorizontalAlignment.Stretch,
             };
             AutomationProperties.SetAutomationId(card, "BackupWorktree_" + worktree.Name);
-            AutomationProperties.SetName(card, worktree.Name);
+            AutomationProperties.SetName(card, worktree.Feature is { } feature ? worktree.Name + ", " + feature : worktree.Name);
             // The card's button opens the worktree's backup page, named for what it is there for: a copy
             // with nothing here is restored; anything else is managed - backed up, compared, restored.
             var (openText, openGlyph, openHelp) = worktree.Path == null

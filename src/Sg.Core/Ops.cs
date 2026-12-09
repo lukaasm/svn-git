@@ -116,6 +116,8 @@ public sealed class WorktreeStatus
     public string? BackupRemote;
     /// <summary>Left out of the backup on purpose: nothing of this worktree goes, and the counts above say nothing about it.</summary>
     public bool BackupExcluded;
+    /// <summary>The feature the branch is for, as its owner named it. Null when nobody did.</summary>
+    public string? Feature;
 }
 
 public sealed class StatusResult
@@ -953,6 +955,7 @@ public static class Ops
         if (git.RefSha("refs/heads/" + branch) != null) git.BranchDelete(branch);
         git.ConfigUnset($"branch.{branch}.sgBase");
         git.ConfigUnset($"branch.{branch}.sgShared");
+        git.ConfigUnset($"branch.{branch}.{WorktreeFeature.Key}");
     }
 
     /// <summary>Junctions must go before git deletes the folder, so nothing follows them into the checkout.</summary>
@@ -1027,8 +1030,10 @@ public static class Ops
         res.Worktrees.AddRange(Fan.Map(worktrees, ws => Counted(git, refs, backedUp, counts, ws)));
         var backupFailed = git.BranchConfig(Backup.FailedKey);
         var backupRemote = git.BranchConfig(Backup.RemoteKey);
+        var features = WorktreeFeature.All(root);
         foreach (var ws in res.Worktrees)
         {
+            ws.Feature = features.GetValueOrDefault(ws.Branch);
             ws.OperationPending = Operations.Pending(root, ws.Path) != null;
             ws.Shelves = shelves.Count(s => !s.IsCheckout && s.Branch.Equals(ws.Branch, StringComparison.OrdinalIgnoreCase));
             ws.BackupFailed = backupFailed.GetValueOrDefault(ws.Branch);

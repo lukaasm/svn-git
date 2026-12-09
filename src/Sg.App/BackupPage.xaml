@@ -88,7 +88,7 @@
                     </Border>
 
                     <Grid x:Name="BackupToolbar" ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                        <TextBox x:Name="BackupSearch" PlaceholderText="Search by worktree or checkout"
+                        <TextBox x:Name="BackupSearch" PlaceholderText="Search by worktree, feature or checkout"
                                  AutomationProperties.Name="Search backup worktrees" TextChanged="Search_Changed" />
                         <ComboBox x:Name="BackupFilter" Grid.Column="1" SelectedIndex="0" MinWidth="160"
                                   AutomationProperties.Name="Filter backup worktrees" SelectionChanged="Filter_Changed">

@@ -9,6 +9,8 @@ public sealed record BackupWorktree(string Name, string? Path, string? Checkout,
     public bool CanBackUp => Path != null && !Excluded;
     public BackupCommitStatus CommitStatus { get; init; }
     public DateTimeOffset? LastConfirmed { get; init; }
+    /// <summary>The feature the branch is for, as named on this machine. The backup does not carry it.</summary>
+    public string? Feature { get; init; }
     public bool NeedsAttention => CanBackUp && CommitStatus != BackupCommitStatus.Saved;
 }
 
@@ -37,10 +39,12 @@ public static partial class Backup
         // Read all tip metadata in one process. Browsing must not scan files or fetch each saved history.
         var tips = root.Git.RefIndex("refs/heads/", PushedPrefix + "heads/");
         var confirmed = root.Git.BranchConfig("sgBackedUp");
+        var features = WorktreeFeature.All(root);
         return local.Keys.Union(remote.Keys, StringComparer.Ordinal).Order(StringComparer.OrdinalIgnoreCase).Select(name =>
         {
             var row = new BackupWorktree(name, local.TryGetValue(name, out var w) && Directory.Exists(w.Path) ? w.Path : null,
-                bases.GetValueOrDefault(name), IsExcluded(root.Config.Backup, name), remote.GetValueOrDefault(name));
+                bases.GetValueOrDefault(name), IsExcluded(root.Config.Backup, name), remote.GetValueOrDefault(name))
+            { Feature = features.GetValueOrDefault(name) };
             var pushed = tips.GetValueOrDefault(PushedRef("branch", name));
             // A changed remote may be equivalent after a replay. Do not guess which side is newer.
             // Timestamps from another destination are not evidence about this advertised version.

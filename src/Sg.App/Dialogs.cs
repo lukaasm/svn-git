@@ -7,7 +7,7 @@ using Sg.Core;
 namespace Sg.App;
 
 public sealed record NewBranchInput(string Name, string Checkout, bool Minimal, System.Collections.Immutable.ImmutableArray<string> Without, SharedMode Shared,
-    CheckoutEdits Edits = CheckoutEdits.Stay);
+    CheckoutEdits Edits = CheckoutEdits.Stay, string? Feature = null);
 public sealed record ServerCheckoutInput(string Target, CheckoutConfig Near, string? Name);
 
 /// <summary>Small modal dialogs built in code, so every window can use them.</summary>
@@ -122,6 +122,7 @@ public static class Dialogs
     public static async Task<NewBranchInput?> NewBranch(object owner, SgRoot root, CheckoutConfig? preselect, NewBranchInput? draft = null, Action<TaskFollowUp>? navigate = null, Func<string, int?>? editsOf = null)
     {
         var name = new TextBox { Header = "Branch name", PlaceholderText = "feature-x", Text = draft?.Name ?? "" };
+        var feature = FeatureBox(draft?.Feature);
         var from = new ComboBox { Header = "From checkout", ItemsSource = root.Config.Checkouts.Select(c => c.Name).ToList(), HorizontalAlignment = HorizontalAlignment.Stretch };
         var first = root.Config.Checkouts.FirstOrDefault(c => c.Name == draft?.Checkout) ?? preselect ?? root.Config.Checkouts.FirstOrDefault();
         from.SelectedItem = first?.Name;
@@ -158,6 +159,7 @@ public static class Dialogs
         from.SelectionChanged += (_, _) => Follow(from.SelectedItem is string n ? root.Checkout(n) : null);
         var panel = new StackPanel { Spacing = 10, MinWidth = 420 };
         panel.Children.Add(name);
+        panel.Children.Add(feature);
         panel.Children.Add(from);
         panel.Children.Add(minimal);
         panel.Children.Add(without);
@@ -225,7 +227,51 @@ public static class Dialogs
         if (name.Text.Trim().Length == 0 || from.SelectedItem is not string coName) return null;
         var list = without.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
         return new NewBranchInput(name.Text.Trim(), coName, minimal.IsChecked == true, [.. list], shared.Mode,
-            edits.Visibility == Visibility.Visible ? (CheckoutEdits)edits.SelectedIndex : CheckoutEdits.Stay);
+            edits.Visibility == Visibility.Visible ? (CheckoutEdits)edits.SelectedIndex : CheckoutEdits.Stay,
+            WorktreeFeature.Clean(feature.Text));
+    }
+
+    /// <summary>
+    /// The box a feature name is typed in, the same in New worktree and in the card's Feature name dialog:
+    /// one line, no longer than sg keeps, so what is typed is what the card shows.
+    /// </summary>
+    static TextBox FeatureBox(string? text, string header = "Feature name (optional)")
+    {
+        var box = new TextBox
+        {
+            Header = header, PlaceholderText = "What this branch is for, shown on its card",
+            Text = text ?? "", MaxLength = WorktreeFeature.MaxLength,
+        };
+        AutomationProperties.SetAutomationId(box, "WorktreeFeatureName");
+        return box;
+    }
+
+    /// <summary>
+    /// Asks for the feature name of one worktree. Null when the dialog is cancelled; an empty string when
+    /// the box is cleared, which takes the name off.
+    /// </summary>
+    public static async Task<string?> FeatureName(object owner, string branch, string? current)
+    {
+        var box = FeatureBox(current, "Feature name");
+        var panel = new StackPanel { Spacing = 12, MinWidth = 420 };
+        panel.Children.Add(box);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Shown beside the branch name on its card. It stays on this machine: the backup does not send it, and Rename keeps it. Clear the box to take the name off.",
+            TextWrapping = TextWrapping.Wrap, MaxWidth = 420,
+            Foreground = Application.Current.Resources["TextFillColorSecondaryBrush"] as Brush,
+        });
+        var d = new ContentDialog
+        {
+            XamlRoot = RootOf(owner),
+            Title = "Feature name for " + branch,
+            Content = panel,
+            PrimaryButtonText = "Save",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.SelectAll(); };
+        return await d.ShowAsync() == ContentDialogResult.Primary ? box.Text : null;
     }
 
     public static async Task<ServerCheckoutInput?> ServerCheckout(object owner, SgRoot root, CheckoutConfig? preselect)

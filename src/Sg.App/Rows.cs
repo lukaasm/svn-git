@@ -264,6 +264,14 @@ public sealed class WorktreeRow : INotifyPropertyChanged
     public string? BackupRemote { get; set; }
     /// <summary>Left out of the backup on purpose, so the chip says so rather than counting what has not gone.</summary>
     public bool BackupExcluded { get; set; }
+    /// <summary>The feature the branch is for, after the badge on the card. Empty when it has no name.</summary>
+    public string Feature { get; set; } = "";
+    /// <summary>The card's name for a screen reader: the branch, and the feature when there is one.</summary>
+    public string CardName => Feature.Length > 0 ? Branch + ", " + Feature : Branch;
+    /// <summary>The tooltip of the menu item that names the feature, so it says what is there now.</summary>
+    public string FeatureDescription => Feature.Length > 0
+        ? $"Change or take off the feature name, now \"{Feature}\". It is shown beside the branch name and stays on this machine."
+        : "Name the feature this branch is for. The name is shown beside the branch name and stays on this machine.";
     /// <summary>The backup is ahead of this branch, so a pull is the thing to do.</summary>
     public bool BackupNewer => BackupRemote != null && BackupRemote.StartsWith("newer", StringComparison.Ordinal);
     /// <summary>Whatever the remote holds over this machine, without the word in front.</summary>
@@ -349,6 +357,7 @@ public sealed class WorktreeRow : INotifyPropertyChanged
         nameof(Ahead), nameof(AheadTip), nameof(AheadSeverity), nameof(AheadVisibility),
         nameof(BackupText), nameof(BackupVisibility), nameof(BackupSeverity), nameof(BackupTip),
         nameof(ExcludeDescription), nameof(ExcludeText), nameof(ExcludeGlyph),
+        nameof(Feature), nameof(CardName), nameof(FeatureDescription),
         nameof(PrimaryGlyph), nameof(PrimaryText), nameof(PrimaryStyle), nameof(PrimaryTip),
         nameof(SplitVisibility), nameof(PlainVisibility), nameof(PushEnabled), nameof(PushStyle),
     };
@@ -401,6 +410,7 @@ public sealed class WorktreeRow : INotifyPropertyChanged
         BackupFailed = n.BackupFailed;
         BackupRemote = n.BackupRemote;
         BackupExcluded = n.BackupExcluded;
+        Feature = n.Feature;
         Repaint();
     }
 
@@ -424,7 +434,8 @@ public sealed class WorktreeRow : INotifyPropertyChanged
         && OperationPending == o.OperationPending && BackupFinalizing == o.BackupFinalizing && Stopped == o.Stopped && Conflicts == o.Conflicts && Ahead == o.Ahead
         && BaseRevision == o.BaseRevision && Shelves == o.Shelves && Server == o.Server && ServerBranch == o.ServerBranch
         && NotBackedUp == o.NotBackedUp && BackedUp == o.BackedUp && BackupOn == o.BackupOn
-        && BackupFailed == o.BackupFailed && BackupRemote == o.BackupRemote && BackupExcluded == o.BackupExcluded;
+        && BackupFailed == o.BackupFailed && BackupRemote == o.BackupRemote && BackupExcluded == o.BackupExcluded
+        && Feature == o.Feature;
 
     /// <summary>
     /// Whether Push is the thing to do next here, worked out from state the row already holds. Exactly

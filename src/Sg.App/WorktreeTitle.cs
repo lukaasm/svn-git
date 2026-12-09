@@ -6,9 +6,10 @@ namespace Sg.App;
 
 /// <summary>
 /// The left of a worktree card's header, one control for the overview and the Backup page so the two
-/// read the same: the folder, one press away; the name; and the backup badge after it, a glyph whose
-/// colour is the state and whose tooltip holds the words. A worktree with no folder here wears a cloud
-/// where the folder button would be, so the names still start on one line.
+/// read the same: the folder, one press away; the name; the backup badge after it, a glyph whose
+/// colour is the state and whose tooltip holds the words; and last, "/ feature" when the branch has a
+/// feature name. A worktree with no folder here wears a cloud where the folder button would be, so the
+/// names still start on one line.
 /// </summary>
 public sealed partial class WorktreeTitle : UserControl
 {
@@ -16,6 +17,23 @@ public sealed partial class WorktreeTitle : UserControl
     readonly FontIcon _remote;
     readonly TextBlock _name;
     readonly StatusChip _badge;
+    readonly TextBlock _feature;
+
+    /// <summary>
+    /// The widest the feature name may draw before it is cut with an ellipsis. The card measures its header
+    /// at no width limit, so without a cap a long name would push the chips and the button off the row.
+    /// </summary>
+    const double FeatureMaxWidth = 360;
+
+    public static readonly DependencyProperty FeatureProperty = DependencyProperty.Register(
+        nameof(Feature), typeof(string), typeof(WorktreeTitle), new PropertyMetadata("", Changed));
+
+    /// <summary>The feature the branch is for. Empty when it has no name, and then nothing is drawn.</summary>
+    public string Feature
+    {
+        get => (string)GetValue(FeatureProperty);
+        set => SetValue(FeatureProperty, value);
+    }
 
     public static readonly DependencyProperty TextProperty = DependencyProperty.Register(
         nameof(Text), typeof(string), typeof(WorktreeTitle), new PropertyMetadata("", Changed));
@@ -97,11 +115,18 @@ public sealed partial class WorktreeTitle : UserControl
             TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
         };
         _badge = new StatusChip { Glyph = "", VerticalAlignment = VerticalAlignment.Center };
+        // The secondary ink, so the branch name stays the first thing read.
+        _feature = new TextBlock
+        {
+            Style = (Style)Application.Current.Resources["SecondaryLine"], MaxWidth = FeatureMaxWidth,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         row.Children.Add(_folder);
         row.Children.Add(_remote);
         row.Children.Add(_name);
         row.Children.Add(_badge);
+        row.Children.Add(_feature);
         Content = row;
         IsTabStop = false;
         Apply();
@@ -122,5 +147,10 @@ public sealed partial class WorktreeTitle : UserControl
         ToolTipService.SetToolTip(_badge, BadgeTip.Length > 0 ? BadgeTip : null);
         AutomationProperties.SetName(_badge, BadgeText);
         AutomationProperties.SetHelpText(_badge, BadgeTip);
+        var named = Feature.Length > 0;
+        _feature.Visibility = named ? Visibility.Visible : Visibility.Collapsed;
+        _feature.Text = named ? "/ " + Feature : "";
+        ToolTipService.SetToolTip(_feature, named ? "Feature: " + Feature : null);
+        AutomationProperties.SetName(_feature, named ? "Feature: " + Feature : "");
     }
 }

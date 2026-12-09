@@ -1379,8 +1379,18 @@ public sealed partial class MainWindow : Window
         if (input == null) return;
         _branchRequestRoot = root;
         var made = await _branchForm.Run(input, submitted => Reports.Run(Overview.Report, Pane, "new branch " + submitted.Name,
-            () => CheckoutTransfer.NewWorktree(root, submitted.Name, root.Checkout(submitted.Checkout), submitted.Edits,
-                submitted.Without, submitted.Minimal, submitted.Shared),
+            () =>
+            {
+                var made = CheckoutTransfer.NewWorktree(root, submitted.Name, root.Checkout(submitted.Checkout), submitted.Edits,
+                    submitted.Without, submitted.Minimal, submitted.Shared);
+                // The worktree is made by now, so a name that fails to stick is a warning, not a failed creation.
+                if (submitted.Feature != null)
+                {
+                    try { WorktreeFeature.Set(root, made.Branch.Branch, submitted.Feature); }
+                    catch (SgException e) { root.Log.Warn("the feature name was not kept: " + e.Message); }
+                }
+                return made;
+            },
             (card, made) => ShowNewWorktree(card, submitted.Checkout, made),
             worktree: new(submitted.Checkout, submitted.Name, root.WorktreePathFor(submitted.Name))));
         var r = made?.Branch;

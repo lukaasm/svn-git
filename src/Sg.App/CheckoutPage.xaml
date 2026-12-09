@@ -188,7 +188,7 @@
                             <!-- Closed, the card is the branch, its badges, what to do about them, and the button that
                                  does it. Open, it is every other thing a worktree can do. A worktree with nothing to
                                  say keeps all of that but steps back, so the card that is asking is the one the eye lands on. -->
-                            <controls:SettingsExpander Margin="0,0,0,4" IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}" Opacity="{x:Bind CardOpacity, Mode=OneWay}" AutomationProperties.Name="{x:Bind Branch}">
+                            <controls:SettingsExpander Margin="0,0,0,4" IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}" Opacity="{x:Bind CardOpacity, Mode=OneWay}" AutomationProperties.Name="{x:Bind CardName, Mode=OneWay}">
                                 <!-- Every action of the card in one menu, for a right click anywhere on it or Shift+F10
                                      on its header: the hand already on the card should not have to open it to find a row.
                                      The rows and the More actions button stay, so nothing is reachable only from here.
@@ -230,6 +230,10 @@
                                                         ToolTipService.ToolTip="Change the branch name and its folder together. Local edits, shelves, and code review comments are kept.">
                                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AC;" /></MenuFlyoutItem.Icon>
                                         </MenuFlyoutItem>
+                                        <MenuFlyoutItem Text="Feature name…" local:MenuGate.Gated="True" Tag="{x:Bind}" Click="Feature_Click"
+                                                        ToolTipService.ToolTip="{x:Bind FeatureDescription, Mode=OneWay}">
+                                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8EC;" /></MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
                                         <MenuFlyoutItem Text="Review readiness" Tag="{x:Bind}" Click="Review_Click" ToolTipService.ToolTip="Review a branch version and run local checks.">
                                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE73E;" /></MenuFlyoutItem.Icon>
                                         </MenuFlyoutItem>
@@ -259,7 +263,7 @@
                                          when nothing of this branch ever went. The words are in its tooltip, so the header
                                          row is not a place a changing sentence can push the button off the line. The
                                          Backup page's cards wear the same title. -->
-                                    <local:WorktreeTitle Text="{x:Bind Branch}" Path="{x:Bind Path}" BadgeSeverity="{x:Bind BackupSeverity, Mode=OneWay}"
+                                    <local:WorktreeTitle Text="{x:Bind Branch}" Path="{x:Bind Path}" Feature="{x:Bind Feature, Mode=OneWay}" BadgeSeverity="{x:Bind BackupSeverity, Mode=OneWay}"
                                                          BadgeText="{x:Bind BackupText, Mode=OneWay}" BadgeTip="{x:Bind BackupTip, Mode=OneWay}"
                                                          BadgeVisibility="{x:Bind BackupVisibility, Mode=OneWay}" />
                                 </controls:SettingsExpander.Header>
@@ -391,7 +395,7 @@
                                     </controls:SettingsCard>
                                     <!-- The rarer things a worktree can do, behind one button: the card shows the ones a
                                          day needs. The same items end the card's right-click menu. -->
-                                    <controls:SettingsCard Header="More actions" Description="Shelved changes, code review, rename, review readiness, backup coverage, export, and remove.">
+                                    <controls:SettingsCard Header="More actions" Description="Shelved changes, code review, rename, feature name, review readiness, backup coverage, export, and remove.">
                                         <controls:SettingsCard.HeaderIcon>
                                             <FontIcon Glyph="&#xE712;" />
                                         </controls:SettingsCard.HeaderIcon>
@@ -409,6 +413,10 @@
                                                     <MenuFlyoutItem Text="Rename…" local:MenuGate.Gated="True" Tag="{x:Bind}" Click="Rename_Click" AutomationProperties.AutomationId="RenameWorktreeAction"
                                                                     ToolTipService.ToolTip="Change the branch name and its folder together. Local edits, shelves, and code review comments are kept.">
                                                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AC;" /></MenuFlyoutItem.Icon>
+                                                    </MenuFlyoutItem>
+                                                    <MenuFlyoutItem Text="Feature name…" local:MenuGate.Gated="True" Tag="{x:Bind}" Click="Feature_Click" AutomationProperties.AutomationId="FeatureNameAction"
+                                                                    ToolTipService.ToolTip="{x:Bind FeatureDescription, Mode=OneWay}">
+                                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8EC;" /></MenuFlyoutItem.Icon>
                                                     </MenuFlyoutItem>
                                                     <MenuFlyoutItem Text="Review readiness" Tag="{x:Bind}" Click="Review_Click" AutomationProperties.AutomationId="ReviewReadinessAction"
                                                                     ToolTipService.ToolTip="Review a branch version and run local checks.">

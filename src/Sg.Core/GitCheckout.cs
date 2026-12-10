@@ -80,6 +80,9 @@ public sealed class GitRepo
 
     public string Path { get; }
 
+    /// <summary>Why this git cannot run what sg asks of it, or null. See <see cref="GitExecutable.TooOld"/>.</summary>
+    public string? TooOld => GitExecutable.TooOld(_exe);
+
     public GitRepo(string exe, string path, ILog log)
     {
         var git = GitExecutable.Resolve(exe);
@@ -2045,7 +2048,7 @@ public sealed class GitCheckoutVcs : ICheckoutVcs
         args.Add(ours);
         args.Add(theirs);
         var r = repo.Run(args);
-        if (r.ExitCode is not (0 or 1)) throw new SgException("git merge-tree failed:\n" + r.StdErr.Trim());
+        if (r.ExitCode is not (0 or 1)) throw new SgException(repo.TooOld ?? "git merge-tree failed:\n" + r.StdErr.Trim());
         var lines = r.StdOut.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
         foreach (var path in lines.Skip(1).Where(l => l.Length > 0))
             if (!result.Conflicts.Contains(path)) result.Conflicts.Add(path);

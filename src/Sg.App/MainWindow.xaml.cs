@@ -90,6 +90,7 @@ public sealed partial class MainWindow : Window
         ArmBackup();
         Nav.Loaded += (_, _) => DispatcherQueue.TryEnqueue(EnglishChrome);
         RecoveryNotice.Closing += RecoveryNotice_Closing;
+        GitNotice.Closed += GitNotice_Closed;
         Shortcuts.Add(this, VirtualKey.F5, () => _ = RefreshAllAsync());
         Shortcuts.Add(this, VirtualKey.K, VirtualKeyModifiers.Control, () => _ = QuickJump.ShowAsync(this, JumpEntries()));
         MonitorService.Changed += UpdateMonitorBadge;
@@ -731,6 +732,31 @@ public sealed partial class MainWindow : Window
         return RefreshAsync();
     }
 
+    /// <summary>The git a closed bar was about. Closing it is for this run of the app; another git asks again.</summary>
+    string? _gitNoticeClosed;
+
+    /// <summary>
+    /// A git older than sg needs fails the push preview, discarding a commit and shelving one with nothing
+    /// but git's own usage line. The bar says so before any of them is tried. The version is read once per git.
+    /// </summary>
+    async Task CheckGitAsync(string exe)
+    {
+        var tooOld = await Task.Run(() => GitExecutable.TooOld(exe));
+        if (tooOld == null || _gitNoticeClosed == exe)
+        {
+            GitNotice.IsOpen = false;
+            return;
+        }
+        GitNotice.Message = tooOld;
+        GitNotice.Tag = exe;
+        GitNotice.IsOpen = true;
+    }
+
+    void GitNotice_Closed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        if (args.Reason == InfoBarCloseReason.CloseButton) _gitNoticeClosed = sender.Tag as string;
+    }
+
     /// <summary>The bar along the top runs while the state is read; the first read of a root shows bars where the cards will be.</summary>
     internal async Task RefreshAsync(bool runStartAction = false)
     {
@@ -749,6 +775,7 @@ public sealed partial class MainWindow : Window
     {
         var generation = ++_generation;
         RecoveryNotice.IsOpen = false;
+        _ = CheckGitAsync(Session.Root?.Config.GitExe ?? "git");
         AppTitleBar.Subtitle = Session.Root?.RootPath ?? "no root open";
         var checkouts = Session.Root?.Config.Checkouts.Count ?? 0;
         // No root: the pane says so with the roots opened before, and the page offers the two ways in; the

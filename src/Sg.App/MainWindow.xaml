@@ -157,6 +157,8 @@
 
                 <local:NavHost x:Name="Host" Grid.Row="1" />
                 <StackPanel Grid.Row="2" Spacing="8">
+                    <InfoBar x:Name="GitNotice" IsOpen="False" IsClosable="True" Severity="Error" Title="Git is too old"
+                             AutomationProperties.AutomationId="GitTooOld" />
                     <InfoBar x:Name="RecoveryNotice" IsOpen="False" IsClosable="False" Severity="Warning">
                         <InfoBar.ActionButton>
                             <Button x:Name="RecoveryButton" Content="Review recovery" Click="Recovery_Click" />

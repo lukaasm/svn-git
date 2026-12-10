@@ -2524,7 +2524,7 @@ public sealed class Git
         var r = Run(null, "-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only", "--merge-base=" + baseCommit, ours, theirs);
         var lines = r.StdOut.Replace("\r", "").Split('\n');
         if (r.ExitCode > 1 || lines.Length == 0 || lines[0].Trim().Length < 40)
-            throw new SgException("git merge-tree: " + FirstLine(r.StdErr.Length > 0 ? r.StdErr : r.StdOut));
+            throw new SgException(GitExecutable.TooOld(_exe) ?? "git merge-tree: " + FirstLine(r.StdErr.Length > 0 ? r.StdErr : r.StdOut));
         var tree = lines[0].Trim();
         var conflicted = new List<string>();
         var messages = new StringBuilder();

@@ -22,6 +22,34 @@ public static class GitExecutable
 
     public static Resolved Resolve(string configured) => Known.GetOrAdd(configured, Find);
 
+    /// <summary>merge-tree --write-tree came in git 2.38 and --merge-base in 2.40. An older git answers with its old usage line.</summary>
+    public static readonly Version Needed = new(2, 40);
+
+    static readonly ConcurrentDictionary<string, string?> Age = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// What to tell the user when this git is older than sg needs: which git.exe, which version, and what
+    /// to do. Null when it is new enough, or when its version cannot be read. Asked once per git.exe.
+    /// </summary>
+    public static string? TooOld(string configured)
+    {
+        var git = Resolve(configured);
+        return Age.GetOrAdd(git.Exe, _ => ReadAge(git));
+    }
+
+    static string? ReadAge(Resolved git)
+    {
+        ProcResult r;
+        try { r = Proc.Run(git.Exe, ["--version"], null, new NullLog(), null, git.Env); }
+        catch (SgException) { return null; }
+        var m = System.Text.RegularExpressions.Regex.Match(r.StdOut, @"(\d+)\.(\d+)(?:\.(\d+))?");
+        if (!r.Ok || !m.Success) return null;
+        var version = new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 0);
+        if (version >= Needed) return null;
+        return $"git is too old: {git.Exe} is git {version}, and sg needs git {Needed} or newer. "
+            + "Update Git for Windows (winget upgrade Git.Git), or put a newer git first on PATH, then restart sg.";
+    }
+
     static Resolved Find(string configured)
     {
         if (!OperatingSystem.IsWindows()) return new(configured, None);

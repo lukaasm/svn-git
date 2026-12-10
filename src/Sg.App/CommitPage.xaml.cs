@@ -91,6 +91,9 @@ public sealed partial class CommitPage : SgPage
         var (target, count) = CheckableRow.MenuTarget(clicked, _rows);
         var picked = target.Select(r => r.Entry).ToList();
         var these = count.Length > 0 ? "every checked file" : "these files";
+        // A click on one of several checked files can still take that file alone.
+        var alone = count.Length > 0 && !(target.Count == clicked.Count && clicked.All(target.Contains));
+        var one = clicked.Count == 1 ? "this file" : "these files";
 
         Add("Stage changes", "\uE710", "Put the whole of these files in the index. A commit then takes exactly that.",
             () => StageAsync(entries.Select(e => e.Path).ToList()));
@@ -98,8 +101,14 @@ public sealed partial class CommitPage : SgPage
             () => UnstageAsync(entries.Select(e => e.Path).ToList()));
         Add(count.Length > 0 ? "Discard " + count : "Discard changes", "\uE7A7", $"Put {these} back the way the last commit has them; an untracked one is deleted. Asks first, and Undo on the bar brings them back.",
             () => DiscardAsync(picked));
+        if (alone)
+            Add("Discard " + one, "\uE7A7", $"Put only {one} back the way the last commit has it; the other checked files stay. Asks first, and Undo on the bar brings it back.",
+                () => DiscardAsync(entries));
         Add(count.Length > 0 ? "Shelve " + count : "Shelve", "\uE7B8", $"Take {these} out of the worktree and keep them, to put back later. Nothing is lost and the branch is left clean.",
             () => ShelveAsync(picked.Select(e => e.Path).ToList()));
+        if (alone)
+            Add("Shelve " + one, "\uE7B8", $"Take only {one} out of the worktree and keep it, to put back later; the other checked files stay.",
+                () => ShelveAsync(entries.Select(e => e.Path).ToList()));
         Add("Delete file", "\uE74D", "Delete these files from disk and stage the deletion. Asks first.",
             () => DeleteAsync(entries));
         if (entries.Count == 1 && !entries[0].Untracked)

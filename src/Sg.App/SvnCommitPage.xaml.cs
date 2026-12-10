@@ -92,9 +92,16 @@ public sealed partial class SvnCommitPage : SgPage
         var (target, count) = CheckableRow.MenuTarget(clicked, _rows);
         var paths = target.Select(r => r.Change.Path).ToList();
         var these = count.Length > 0 ? "every checked file" : "these files";
+        // A click on one of several checked files can still take that file alone.
+        var alone = count.Length > 0 && !(target.Count == clicked.Count && clicked.All(target.Contains));
+        var one = clicked.Count == 1 ? "this file" : "these files";
+        var clickedPaths = changes.Select(c => c.Path).ToList();
 
         Add(count.Length > 0 ? "Discard " + count : "Discard", "\uE7A7", $"Put {these} back the way {(_co.IsGit ? "the server" : "SVN")} has them; an unversioned one is deleted. Asks first, and Undo on the bar brings them back.",
             () => RevertAsync(paths));
+        if (alone)
+            Add("Discard " + one, "\uE7A7", $"Put only {one} back the way {(_co.IsGit ? "the server" : "SVN")} has it; the other checked files stay. Asks first, and Undo on the bar brings it back.",
+                () => RevertAsync(clickedPaths));
 
         var unversioned = changes.Where(c => c.Item == "unversioned").ToList();
         if (unversioned.Count > 0)
@@ -105,6 +112,9 @@ public sealed partial class SvnCommitPage : SgPage
 
         Add(count.Length > 0 ? "Shelve " + count : "Shelve", "\uE7B8", $"Take {these} out of the checkout and keep them, to put back later. A local edit that blocks a push stops blocking it.",
             () => ShelveAsync(paths));
+        if (alone)
+            Add("Shelve " + one, "", $"Take only {one} out of the checkout and keep it, to put back later; the other checked files stay.",
+                () => ShelveAsync(clickedPaths));
 
         Add("Copy or move to worktree…", "\uE8C8", "Preview these changes in a new or existing worktree.", () =>
         {
